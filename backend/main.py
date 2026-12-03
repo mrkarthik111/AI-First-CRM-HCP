@@ -20,13 +20,36 @@ logger = logging.getLogger(__name__)
 # Load environment variables
 load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
+IS_VERCEL = os.getenv("VERCEL", "").lower() == "1"
+
 if not DATABASE_URL:
-    # Default to SQLite inside backend folder for zero-setup execution
+    if IS_VERCEL:
+        raise RuntimeError(
+            "DATABASE_URL must be configured for Vercel production. "
+            "Connect a persistent PostgreSQL database (for example, Neon)."
+        )
+    # SQLite is intended only for local development.
     DATABASE_URL = "sqlite:///./hcp_crm.db"
-# Database setup
-# check_same_thread=False is needed only for SQLite
+
+# Normalize legacy PostgreSQL URL schemes before passing them to SQLAlchemy.
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
+# Never allow ephemeral SQLite storage in a Vercel deployment.
+if IS_VERCEL and DATABASE_URL.startswith("sqlite"):
+    raise RuntimeError(
+        "SQLite is not supported for persistent production data on Vercel. "
+        "Set DATABASE_URL to the Neon PostgreSQL connection string."
+    )
+
+# Database setup. SQLite's thread option is local-development-only.
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(DATABASE_URL, connect_args=connect_args)
+engine = create_engine(
+    DATABASE_URL,
+    connect_args=connect_args,
+    pool_pre_ping=True,
+    pool_recycle=300,
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 # SQLAlchemy Models
